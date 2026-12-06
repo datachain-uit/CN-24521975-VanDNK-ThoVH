@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from modality_utils import visit_month
 
 from paths import DATA_DIR, OUT_DIR
 
@@ -52,26 +53,6 @@ def clean_rid(value):
     if value.endswith(".0"):
         value = value[:-2]
     return value
-
-
-def visit_month(value):
-    """
-    Lay thang danh nghia tu VISCODE2:
-    bl -> 0; m36 -> 36; cac ma khong theo dang nay -> NaN.
-    """
-    if pd.isna(value):
-        return np.nan
-
-    value = str(value).strip().lower()
-
-    if value == "bl":
-        return 0
-
-    match = re.fullmatch(r"m(\d+)", value)
-    if match:
-        return int(match.group(1))
-
-    return np.nan
 
 
 def eligible_for_horizon(baseline_date, data_cutoff, horizon,

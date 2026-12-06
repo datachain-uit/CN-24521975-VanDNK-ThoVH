@@ -1,10 +1,7 @@
 import numpy as np
 import pandas as pd
+import re
 
-
-# ---------------------------------------------------------------
-# Hàm phụ trợ 
-# ---------------------------------------------------------------
 def clean_string(series):
     """Chuẩn hóa chuỗi, giữ giá trị thiếu."""
     return series.astype("string").str.strip().replace("", pd.NA)
@@ -155,3 +152,42 @@ def adsl_alignment(cohort, adsl):
     print(gap.groupby(m["ORIGPROT"]).describe(
         percentiles=[.05, .5, .95]).round(0))  # lệch ngày
     return m.drop(columns="_merge")
+
+def visit_month(value):
+    if pd.isna(value):
+        return np.nan
+
+    value = str(value).strip().lower()
+
+    if value == "bl":
+        return 0
+
+    match = re.fullmatch(r"m(\d+)", value)
+    if match:
+        return int(match.group(1))
+    return np.nan
+
+def lost_diagnostics(res36, dx, adsl, horizon=36):
+    """res36: kết quả H=36 (RID_KEY, ORIGPROT, Outcome, Baseline_date,
+    Last_followup_month_nominal). dx: DXSUM có RID_KEY, M_NOM, DIAGNOSIS.
+    adsl: RID_KEY, EOSDT, DTHDT."""
+    lost = res36[res36["Outcome"].eq("Bị loại - Mất theo dõi")].copy()
+    bl = pd.to_datetime(lost["Baseline_date"], errors="coerce")
+    after = dx[dx["M_NOM"].gt(0)]
+    n_all = after.groupby("RID_KEY").size()
+    n_nodx = after[after["DIAGNOSIS"].isna()].groupby("RID_KEY").size()
+    lost["N_KHAM_SAU_BL"] = lost["RID_KEY"].map(n_all).fillna(0)
+    lost["N_KHAM_THIEU_DX"] = lost["RID_KEY"].map(n_nodx).fillna(0)
+    a = adsl.set_index("RID_KEY")
+    eos = pd.to_datetime(lost["RID_KEY"].map(a["EOSDT"]), errors="coerce")
+    dth = pd.to_datetime(lost["RID_KEY"].map(a["DTHDT"]), errors="coerce")
+    end = bl + pd.DateOffset(months=horizon)
+    lost["LOAI"] = np.select(
+        [dth.le(end), eos.lt(end), lost["N_KHAM_THIEU_DX"].gt(0)],
+        ["Tử vong trước H", "Kết thúc nghiên cứu trước H",
+         "Có lượt khám thiếu chẩn đoán"], default="Không rõ")
+    lost["NAM_BL"] = bl.dt.year
+    tab = pd.crosstab(lost["ORIGPROT"], lost["LOAI"], margins=True)
+    yr = pd.crosstab([lost["ORIGPROT"], lost["NAM_BL"]],
+                     lost["Last_followup_month_nominal"].fillna(0))
+    return tab, yr

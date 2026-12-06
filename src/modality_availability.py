@@ -1,18 +1,8 @@
-# ============================================================
-# MODALITY AVAILABILITY - MCI BASELINE COHORT (ADNI)
-# ============================================================
-
 import numpy as np
 import pandas as pd
 
 from paths import DATA_DIR, OUT_DIR
-from modality_utils import (
-    ROI, CORE,
-    clean_string, check_required_columns, make_rid_key,
-    match_baseline_mri, mri_coverage,
-    group_flags, pattern_table, flow_table, lost_vs_labeled,
-    adsl_alignment,
-)
+from modality_utils import *
 
 HORIZON = 36
 MRI_WINDOW = 90
@@ -158,8 +148,7 @@ feats = adsl.merge(matched, on="RID_KEY", how="left", validate="one_to_one")
 # ============================================================
 # 6. BẢNG BASELINE ĐẦY ĐỦ (chỉ trên máy)
 # ============================================================
-overlap = [c for c in feats.columns
-           if c in cohort.columns and c not in ("RID_KEY", "ORIGPROT")]
+overlap = [c for c in feats.columns if c in cohort.columns and c != "RID_KEY"]
 bl = cohort.drop(columns=overlap, errors="ignore").merge(
     feats.drop(columns="ORIGPROT"), on="RID_KEY", how="left", validate="one_to_one")
 bl.to_csv(OUTPUT_DIR / "mci_baseline_with_modalities.csv", index=False, encoding="utf-8-sig")
@@ -245,6 +234,22 @@ smd.to_csv(OUTPUT_DIR / "smd_lost_vs_labeled.csv", index=False, encoding="utf-8-
 print("Các dòng |SMD| >= 0,2:")
 print(smd[smd["SMD"].abs() >= 0.2])
 
+# 7.6 Phân loại nguyên nhân mất theo dõi (O16)
+dx = pd.read_csv(DATA_DIR / "DXSUM.csv", dtype=str)
+check_required_columns(dx, ["RID", "VISCODE2", "DIAGNOSIS"], "DXSUM")
+dx["RID_KEY"] = make_rid_key(dx["RID"])
+dx["M_NOM"] = dx["VISCODE2"].map(visit_month)
+
+adsl_full = pd.read_csv(ADSL_PATH, dtype={"SUBJID": str}, low_memory=False)
+check_required_columns(adsl_full, ["SUBJID", "EOSDT", "DTHDT"], "ADSL")
+adsl_full["RID_KEY"] = make_rid_key(adsl_full["SUBJID"])
+
+tab, yr = lost_diagnostics(res36, dx, adsl_full[["RID_KEY", "EOSDT", "DTHDT"]],
+                           horizon=HORIZON)
+print("\nNguyên nhân mất theo dõi theo giai đoạn:\n", tab)
+print("\nADNI-3: năm baseline x tháng khám cuối:\n", yr.loc["ADNI3"])
+tab.to_csv(OUTPUT_DIR / "lost_diagnostics_by_phase.csv", encoding="utf-8-sig")
+yr.to_csv(OUTPUT_DIR / "lost_by_baseline_year_x_last_month.csv", encoding="utf-8-sig")
 # ============================================================
 # 8. SUMMARY
 # ============================================================

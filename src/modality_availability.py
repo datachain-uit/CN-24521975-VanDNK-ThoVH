@@ -145,12 +145,24 @@ matched.to_csv(OUTPUT_DIR / "mri_baseline_records.csv", index=False, encoding="u
 
 feats = adsl.merge(matched, on="RID_KEY", how="left", validate="one_to_one")
 
+# ---- QĐ29: cờ nghi lỗi phân đoạn; ảnh bị cờ coi là thiếu MRI ở phân tích chính ----
+feats = flag_mri_outliers(feats)
+print("\nẢnh nghi lỗi phân đoạn theo giai đoạn (toàn bộ ADSL, chỉ người có MRI ghép):")
+print(pd.crosstab(feats["ORIGPROT"], feats["MRI_NGHI_LOI"]))
+pd.crosstab(feats["ORIGPROT"], feats["MRI_NGHI_LOI"]).to_csv(
+    OUTPUT_DIR / "mri_outlier_flags_by_phase.csv", encoding="utf-8-sig")
+mri_cols = [c for c in feats.columns if c.startswith("MRI_") and c != "MRI_NGHI_LOI"]
+feats_main = feats.copy()
+feats_main.loc[feats_main["MRI_NGHI_LOI"], mri_cols] = np.nan  # phân tích chính
+
 # ============================================================
 # 6. BẢNG BASELINE ĐẦY ĐỦ (chỉ trên máy)
 # ============================================================
-overlap = [c for c in feats.columns if c in cohort.columns and c != "RID_KEY"]
+overlap = [c for c in feats.columns
+           if c in cohort.columns and c not in ("RID_KEY", "ORIGPROT")]  # Y16: giữ ORIGPROT
 bl = cohort.drop(columns=overlap, errors="ignore").merge(
     feats.drop(columns="ORIGPROT"), on="RID_KEY", how="left", validate="one_to_one")
+check_required_columns(bl, ["RID_KEY", "ORIGPROT"], "Baseline")  # Y16
 bl.to_csv(OUTPUT_DIR / "mci_baseline_with_modalities.csv", index=False, encoding="utf-8-sig")
 print("\nShape bảng baseline:", bl.shape)
 
@@ -165,12 +177,12 @@ res = pd.read_csv(DETAIL_PATH, dtype={"RID": str})
 res36 = res[res["Horizon_months"] == HORIZON].rename(columns={"RID": "RID_KEY"}).copy()
 res36["RID_KEY"] = make_rid_key(res36["RID_KEY"])
 
-flow = flow_table(res36, feats)
+flow = flow_table(res36, feats_main)
 print(flow)
 flow.to_csv(OUTPUT_DIR / "flow_table.csv", encoding="utf-8-sig")
 
 lab = res36[res36["Outcome"].isin(["pMCI", "sMCI"])]
-lab = lab.merge(feats.drop(columns="ORIGPROT"), on="RID_KEY", how="left")
+lab = lab.merge(feats_main.drop(columns="ORIGPROT"), on="RID_KEY", how="left")
 lab["SPLIT"] = np.where(lab["ORIGPROT"].eq("ADNI1"), "train", "test")
 print("\nSố người có nhãn:", len(lab))
 print(lab["SPLIT"].value_counts())
@@ -227,8 +239,18 @@ for tag, coh in [("all_mci", cohort), ("analysis_h36", cohort_lab)]:
     st.to_csv(OUTPUT_DIR / f"mri_status_{tag}.csv", encoding="utf-8-sig")
     vc.to_csv(OUTPUT_DIR / f"mri_viscode2_{tag}.csv", encoding="utf-8-sig")
 
+# Ảnh bị cờ trong cohort phân tích (QĐ29)
+pd.crosstab(lab["ORIGPROT"], lab["MRI_NGHI_LOI"]).to_csv(
+    OUTPUT_DIR / "mri_outlier_flags_analysis_h36.csv", encoding="utf-8-sig")
+print("\nẢnh nghi lỗi trong cohort phân tích:\n", pd.crosstab(lab["ORIGPROT"], lab["MRI_NGHI_LOI"]))
+
+# Số người ghép được với cửa sổ ±180 ngày (chỉ đếm)
+cov180 = mri_coverage(cohort_lab, match_baseline_mri(cohort_lab, mri, 180))[0]
+print("\nMRI coverage cửa sổ ±180 ngày:\n", cov180)
+cov180.to_csv(OUTPUT_DIR / "mri_coverage_analysis_h36_window180.csv", encoding="utf-8-sig")
+
 # 7.5 Nhóm mất theo dõi so với nhóm có nhãn (O16)
-smd = lost_vs_labeled(res36, feats)
+smd = lost_vs_labeled(res36, feats_main)
 print("\nSMD (mất theo dõi vs có nhãn):\n", smd)
 smd.to_csv(OUTPUT_DIR / "smd_lost_vs_labeled.csv", index=False, encoding="utf-8-sig")
 print("Các dòng |SMD| >= 0,2:")
@@ -244,12 +266,38 @@ adsl_full = pd.read_csv(ADSL_PATH, dtype={"SUBJID": str}, low_memory=False)
 check_required_columns(adsl_full, ["SUBJID", "EOSDT", "DTHDT"], "ADSL")
 adsl_full["RID_KEY"] = make_rid_key(adsl_full["SUBJID"])
 
-tab, yr = lost_diagnostics(res36, dx, adsl_full[["RID_KEY", "EOSDT", "DTHDT"]],
+tab, yr, eos_tab = lost_diagnostics(res36, dx, adsl_full[["RID_KEY", "EOSDT", "DTHDT"]],
                            horizon=HORIZON)
 print("\nNguyên nhân mất theo dõi theo giai đoạn:\n", tab)
 print("\nADNI-3: năm baseline x tháng khám cuối:\n", yr.loc["ADNI3"])
 tab.to_csv(OUTPUT_DIR / "lost_diagnostics_by_phase.csv", encoding="utf-8-sig")
+eos_tab.to_csv(OUTPUT_DIR / "lost_eosdt_missing.csv", encoding="utf-8-sig")
+print("\nSố người trống EOSDT theo giai đoạn x nguyên nhân:\n", eos_tab)
 yr.to_csv(OUTPUT_DIR / "lost_by_baseline_year_x_last_month.csv", encoding="utf-8-sig")
+
+def flag_reasons(feats, keep_rids=None, ref="ADNI1", z=4.0, asym=0.30):
+    """Chẩn đoán: đếm ảnh bị cờ theo lý do, giai đoạn, cường độ từ."""
+    d = feats[feats["MRI_ICV"].notna()].copy()
+    d["HR_L"] = d["MRI_HIPPO_L"] / d["MRI_ICV"]
+    d["HR_R"] = d["MRI_HIPPO_R"] / d["MRI_ICV"]
+    ref_d = d[d["ORIGPROT"].eq(ref)]
+    out = pd.DataFrame(index=d.index)
+    for c in ["HR_L", "HR_R", "MRI_ICV"]:
+        zc = (d[c] - ref_d[c].mean()) / ref_d[c].std()
+        out[c + "_cao"] = zc.gt(z)
+        out[c + "_thap"] = zc.lt(-z)
+    hip = d[["MRI_HIPPO_L", "MRI_HIPPO_R"]]
+    out["lech_trai_phai"] = (hip.diff(axis=1).iloc[:, 1].abs() / hip.mean(axis=1)).gt(asym)
+    out["ORIGPROT"] = d["ORIGPROT"]
+    out["FS"] = d["FIELD_STRENGTH"].astype("string").fillna("không có")
+    if keep_rids is not None:
+        out = out[d["RID_KEY"].isin(keep_rids)]
+    out["BI_CO"] = out.drop(columns=["ORIGPROT", "FS"]).any(axis=1)
+    return out.groupby(["ORIGPROT", "FS"]).sum().astype(int)
+
+reasons = flag_reasons(feats, keep_rids=lab["RID_KEY"])
+print(reasons.to_string())
+reasons.to_csv(OUTPUT_DIR / "mri_outlier_reasons_analysis_h36.csv", encoding="utf-8-sig")
 # ============================================================
 # 8. SUMMARY
 # ============================================================

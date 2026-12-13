@@ -46,7 +46,7 @@ def match_baseline_mri(cohort, mri, window=90):
     x["CHUA_QC"] = x["STATUS"].astype("string").str.lower().ne(
         "complete").fillna(True).astype(int)
     x["ABS_DELTA"] = x["DELTA_DAYS"].abs()
-    x = x.sort_values(["RID_KEY", "ABS_DELTA", "FS_KHAC", "CHUA_QC"])
+    x = x.sort_values(["RID_KEY", "FS_KHAC", "ABS_DELTA", "CHUA_QC"])  # QĐ29: cường độ từ trước, khoảng cách sau
     x = x.drop_duplicates("RID_KEY")
     for c in ROI:  # UCSFFSX7 lưu dạng chuỗi
         x[c] = pd.to_numeric(x[c], errors="coerce")
@@ -67,6 +67,25 @@ def mri_coverage(cohort, matched):
     st = pd.crosstab(t["ORIGPROT"], t["STATUS"].fillna("không có"))
     vc = pd.crosstab(t["ORIGPROT"], t["VISCODE2"].fillna("không có"))
     return out, fs, st, vc
+
+
+# ---- QĐ29: đánh dấu ảnh nghi lỗi phân đoạn (FreeSurfer chưa QC) ----
+def flag_mri_outliers(feats, ref="ADNI1", z=4.0, asym=0.30):
+    """Ngưỡng tính trên tập phát triển (ADNI-1), không dùng nhãn.
+    Trả về cột MRI_NGHI_LOI = True nếu tỷ lệ hồi hải mã/ICV hoặc ICV lệch
+    quá z độ lệch chuẩn, hoặc chênh trái-phải > asym."""
+    d = feats.copy()
+    d["HR_L"] = d["MRI_HIPPO_L"] / d["MRI_ICV"]
+    d["HR_R"] = d["MRI_HIPPO_R"] / d["MRI_ICV"]
+    ref_d = d[d["ORIGPROT"].eq(ref)]
+    flag = pd.Series(False, index=d.index)
+    for c in ["HR_L", "HR_R", "MRI_ICV"]:
+        mu, sd = ref_d[c].mean(), ref_d[c].std()
+        flag |= ((d[c] - mu) / sd).abs().gt(z)
+    hip = d[["MRI_HIPPO_L", "MRI_HIPPO_R"]]
+    flag |= (hip.diff(axis=1).iloc[:, 1].abs() / hip.mean(axis=1)).gt(asym)
+    d["MRI_NGHI_LOI"] = flag & d["MRI_ICV"].notna()
+    return d.drop(columns=["HR_L", "HR_R"])
 
 
 # ---- QĐ25-QĐ26: nhóm biến lõi, mẫu khuyết, sơ đồ chọn mẫu ----
@@ -187,7 +206,10 @@ def lost_diagnostics(res36, dx, adsl, horizon=36):
         ["Tử vong trước H", "Kết thúc nghiên cứu trước H",
          "Có lượt khám thiếu chẩn đoán"], default="Không rõ")
     lost["NAM_BL"] = bl.dt.year
+    lost["THIEU_EOSDT"] = eos.isna()  # câu hỏi 2, Review-2026-12-07
     tab = pd.crosstab(lost["ORIGPROT"], lost["LOAI"], margins=True)
     yr = pd.crosstab([lost["ORIGPROT"], lost["NAM_BL"]],
                      lost["Last_followup_month_nominal"].fillna(0))
-    return tab, yr
+    eos_tab = pd.crosstab(lost["ORIGPROT"],
+                          [lost["LOAI"], lost["THIEU_EOSDT"]])
+    return tab, yr, eos_tab

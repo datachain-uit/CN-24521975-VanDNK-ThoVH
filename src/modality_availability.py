@@ -99,6 +99,10 @@ n_off = int(((align["DX"].astype("string").str.upper() != "MCI") | (gap.abs() > 
 print(f"Người có DX ADSL khác MCI hoặc lệch ENRLDT > 90 ngày: {n_off} "
       "(báo cáo riêng, chưa loại)")
 
+# ---- QĐ34: cờ lệch ENRLDT quá 90 ngày (thiếu ENRLDT -> False) ----
+align["ENRLDT_LECH_90"] = gap.abs().gt(90)
+align["THIEU_ENRLDT"] = gap.isna()
+
 # ============================================================
 # 4. BIẾN BASELINE TỪ ADSL (QĐ25)
 # ============================================================
@@ -145,8 +149,12 @@ matched.to_csv(OUTPUT_DIR / "mri_baseline_records.csv", index=False, encoding="u
 
 feats = adsl.merge(matched, on="RID_KEY", how="left", validate="one_to_one")
 
-# ---- QĐ29: cờ nghi lỗi phân đoạn; ảnh bị cờ coi là thiếu MRI ở phân tích chính ----
-feats = flag_mri_outliers(feats)
+# ---- QĐ29/QĐ33: cờ nghi lỗi phân đoạn; ảnh bị cờ coi là thiếu MRI ở phân tích chính ----
+da_chot = bool(MRI_FLAG_LIMITS)
+limits = MRI_FLAG_LIMITS if da_chot else mri_flag_limits(feats)
+flag_cu = flag_mri_outliers(feats)["MRI_NGHI_LOI"]  # cách cũ, chỉ để đối chiếu
+feats = flag_mri_fixed(feats, limits)
+flag_khop = bool(flag_cu.equals(feats["MRI_NGHI_LOI"]))
 print("\nẢnh nghi lỗi phân đoạn theo giai đoạn (toàn bộ ADSL, chỉ người có MRI ghép):")
 print(pd.crosstab(feats["ORIGPROT"], feats["MRI_NGHI_LOI"]))
 pd.crosstab(feats["ORIGPROT"], feats["MRI_NGHI_LOI"]).to_csv(
@@ -162,6 +170,8 @@ overlap = [c for c in feats.columns
            if c in cohort.columns and c not in ("RID_KEY", "ORIGPROT")]  # Y16: giữ ORIGPROT
 bl = cohort.drop(columns=overlap, errors="ignore").merge(
     feats.drop(columns="ORIGPROT"), on="RID_KEY", how="left", validate="one_to_one")
+bl = bl.merge(align[["RID_KEY", "ENRLDT_LECH_90"]],  # QĐ34
+              on="RID_KEY", how="left", validate="one_to_one")
 check_required_columns(bl, ["RID_KEY", "ORIGPROT"], "Baseline")  # Y16
 bl.to_csv(OUTPUT_DIR / "mci_baseline_with_modalities.csv", index=False, encoding="utf-8-sig")
 print("\nShape bảng baseline:", bl.shape)
@@ -183,6 +193,8 @@ flow.to_csv(OUTPUT_DIR / "flow_table.csv", encoding="utf-8-sig")
 
 lab = res36[res36["Outcome"].isin(["pMCI", "sMCI"])]
 lab = lab.merge(feats_main.drop(columns="ORIGPROT"), on="RID_KEY", how="left")
+lab = lab.merge(align[["RID_KEY", "ENRLDT_LECH_90", "THIEU_ENRLDT"]],  # QĐ34
+                on="RID_KEY", how="left", validate="one_to_one")
 lab["SPLIT"] = np.where(lab["ORIGPROT"].eq("ADNI1"), "train", "test")
 print("\nSố người có nhãn:", len(lab))
 print(lab["SPLIT"].value_counts())
@@ -307,3 +319,37 @@ print("=" * 60)
 print("Số RID MCI baseline:", bl["RID_KEY"].nunique())
 print("Số người có nhãn H=36:", len(lab))
 print("Đã hoàn thành. Kết quả tại:", OUTPUT_DIR)
+
+# ============================================================
+# 9. TRẢ LỜI CÂU 1-2 (Review-2026-12-21)
+# ============================================================
+print("\n" + "=" * 60)
+print("QĐ34: lệch ENRLDT > 90 ngày trong cohort phân tích")
+print("=" * 60)
+cau1 = lab.groupby("ORIGPROT").agg(
+    n=("RID_KEY", "size"),
+    lech_tren_90=("ENRLDT_LECH_90", "sum"),
+    thieu_ENRLDT=("THIEU_ENRLDT", "sum")).astype(int)
+cau1.loc["Tổng"] = cau1.sum()
+print(cau1)
+cau1.to_csv(OUTPUT_DIR / "enrldt_lech90_analysis_h36.csv", encoding="utf-8-sig")
+
+print("\n" + "=" * 60)
+print("QĐ33: ngưỡng cờ và số ảnh bị cờ")
+print("=" * 60)
+print("Ngưỡng:", "ĐÃ CHỐT (hằng số)" if da_chot else "CHƯA CHỐT (vừa tính từ ADNI-1)")
+for c, (lo, hi) in limits.items():
+    print(f"  {c}: {lo:.6g} đến {hi:.6g}")
+if not da_chot:
+    print("\nDán dòng sau vào modality_utils.py (thay MRI_FLAG_LIMITS = {}):")
+    print(f"MRI_FLAG_LIMITS = {limits!r}")
+
+KY_VONG = {"ADNI1": (3, 316), "ADNI2": (21, 258),
+           "ADNI3": (4, 142), "ADNIGO": (6, 103)}
+for ph, (co, n) in KY_VONG.items():
+    s = lab.loc[lab["ORIGPROT"].eq(ph), "MRI_NGHI_LOI"]
+    thuc_te = (int(s.sum()), len(s))
+    print(f"  {ph}: {thuc_te[0]}/{thuc_te[1]} (kỳ vọng {co}/{n}) ->",
+          "KHỚP" if thuc_te == (co, n) else "LỆCH")
+print("flag_mri_fixed trùng từng người với flag_mri_outliers:",
+      "CÓ" if flag_khop else "KHÔNG")

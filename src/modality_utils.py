@@ -88,6 +88,36 @@ def flag_mri_outliers(feats, ref="ADNI1", z=4.0, asym=0.30):
     return d.drop(columns=["HR_L", "HR_R"])
 
 
+# ---- QĐ33: cố định ngưỡng cờ nghi lỗi (không tính lại mỗi lần chạy) ----
+def mri_flag_limits(feats, ref="ADNI1", z=4.0):
+    """Chạy MỘT lần trên ADNI-1; chép kết quả vào MRI_FLAG_LIMITS rồi commit."""
+    d = feats[feats["ORIGPROT"].eq(ref)].copy()
+    d["HR_L"] = d["MRI_HIPPO_L"] / d["MRI_ICV"]
+    d["HR_R"] = d["MRI_HIPPO_R"] / d["MRI_ICV"]
+    return {c: (float(d[c].mean() - z * d[c].std()),
+                float(d[c].mean() + z * d[c].std()))
+            for c in ["MRI_ICV", "HR_L", "HR_R"]}
+
+MRI_FLAG_LIMITS = {'MRI_ICV': (904459.638374306, 2253045.585633275), 'HR_L': (0.0008328032403386912, 0.0032812262131080142), 'HR_R': (0.0008530090696589386, 0.003362992082070847)} #Ngay chot: 24/12/2026s
+ASYM_MAX = 0.30
+
+
+def flag_mri_fixed(feats, limits=None, asym=ASYM_MAX):
+    limits = limits or MRI_FLAG_LIMITS
+    if not limits:
+        raise ValueError("Chưa chốt MRI_FLAG_LIMITS (QĐ33)")
+    d = feats.copy()
+    d["HR_L"] = d["MRI_HIPPO_L"] / d["MRI_ICV"]
+    d["HR_R"] = d["MRI_HIPPO_R"] / d["MRI_ICV"]
+    flag = pd.Series(False, index=d.index)
+    for c, (lo, hi) in limits.items():
+        flag |= d[c].lt(lo) | d[c].gt(hi)
+    hip = d[["MRI_HIPPO_L", "MRI_HIPPO_R"]]
+    flag |= (hip.diff(axis=1).iloc[:, 1].abs() / hip.mean(axis=1)).gt(asym)
+    d["MRI_NGHI_LOI"] = flag & d["MRI_ICV"].notna()
+    return d.drop(columns=["HR_L", "HR_R"])
+
+
 # ---- QĐ25-QĐ26: nhóm biến lõi, mẫu khuyết, sơ đồ chọn mẫu ----
 CORE = {
     "demo": ["AGE", "SEX", "EDUC"],

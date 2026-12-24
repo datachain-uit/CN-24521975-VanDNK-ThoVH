@@ -353,3 +353,78 @@ for ph, (co, n) in KY_VONG.items():
           "KHỚP" if thuc_te == (co, n) else "LỆCH")
 print("flag_mri_fixed trùng từng người với flag_mri_outliers:",
       "CÓ" if flag_khop else "KHÔNG")
+
+# ============================================================
+# 10. BẢNG ĐẾM MỨC SẴN CÓ CSF (QĐ30, O17) - chưa đưa vào mô hình
+# ============================================================
+print("\n" + "=" * 60)
+print("10. MỨC SẴN CÓ CSF")
+print("=" * 60)
+
+CSF_PATH = DATA_DIR / "UPENNBIOMK_ROCHE_ELECSYS.csv"
+csf = pd.read_csv(CSF_PATH, dtype=str)
+check_required_columns(csf, ["RID", "EXAMDATE"] + CSF_VARS, "ROCHE_ELECSYS")
+csf["RID_KEY"] = make_rid_key(csf["RID"])
+print("Mẫu đo lặp (RID, EXAMDATE):",
+      int(csf.duplicated(["RID_KEY", "EXAMDATE"]).sum()))
+
+# Giá trị có chữ nhưng không đổi được thành số (phải bằng 0)
+for v in CSF_VARS:
+    num, _ = parse_censored(csf[v])
+    loi = csf.loc[num.isna() & clean_string(csf[v]).notna(), v]
+    if len(loi):
+        print(f"CẢNH BÁO {v}: {len(loi)} giá trị không đọc được:",
+              loi.unique()[:5].tolist())
+
+csf_bl = match_baseline_csf(cohort, csf, window=90)
+lab_csf = lab.merge(csf_bl, on="RID_KEY", how="left", validate="one_to_one")
+csf_cols = ["CSF_" + v for v in CSF_VARS]
+lab_csf["CO_CSF"] = lab_csf[csf_cols].notna().all(axis=1)
+
+csf_phase = lab_csf.groupby("ORIGPROT").agg(
+    n=("RID_KEY", "size"), co_CSF=("CO_CSF", "sum"),
+    ty_le=("CO_CSF", "mean"),
+    lech_ngay_tv=("CSF_DELTA_DAYS", lambda s: s.abs().median())).round(3)
+csf_phase.to_csv(OUTPUT_DIR / "csf_availability_by_phase.csv",
+                 encoding="utf-8-sig")
+
+# Khuyết CSF có khác nhau giữa pMCI và sMCI không (RQ2)?
+csf_outcome = lab_csf.groupby(["ORIGPROT", "Outcome"]).agg(
+    n=("RID_KEY", "size"), co_CSF=("CO_CSF", "sum"),
+    ty_le=("CO_CSF", "mean")).round(3)
+csf_outcome.to_csv(OUTPUT_DIR / "csf_availability_by_outcome.csv",
+                   encoding="utf-8-sig")
+
+kd_cols = [c + "_KD" for c in csf_cols]
+lab_csf[kd_cols] = lab_csf[kd_cols].eq(True)  # người không có mẫu -> False
+csf_kd = lab_csf.groupby("ORIGPROT")[kd_cols].sum()
+csf_kd.to_csv(OUTPUT_DIR / "csf_censored_counts.csv", encoding="utf-8-sig")
+
+pat_csf = pattern_table(lab_csf, groups=dict(CORE, csf=csf_cols))
+pat_csf.to_csv(OUTPUT_DIR / "missing_patterns_with_csf.csv", index=False,
+               encoding="utf-8-sig")
+
+
+def md_table(df):
+    d = df.reset_index()
+    rows = [list(map(str, d.columns)), ["---"] * d.shape[1]]
+    rows += d.astype(str).values.tolist()
+    return "\n".join("| " + " | ".join(r) + " |" for r in rows)
+
+
+(OUTPUT_DIR / "datacard_v11_csf.md").write_text("\n\n".join([
+    "## CSF baseline (QĐ30): cohort phân tích H = 36, cửa sổ ±90 ngày",
+    "Có CSF = đủ cả ABETA42, TAU, PTAU. Chưa đưa vào mô hình.",
+    "### Theo giai đoạn", md_table(csf_phase),
+    "### Theo giai đoạn và nhãn", md_table(csf_outcome),
+    "### Số giá trị kiểm duyệt", md_table(csf_kd),
+    "### Mẫu khuyết có CSF", md_table(pat_csf.set_index("ORIGPROT")),
+]), encoding="utf-8")
+
+print(csf_phase)
+print(csf_outcome)
+print(csf_kd)
+ty_le_a1 = float(lab_csf.loc[lab_csf["ORIGPROT"].eq("ADNI1"), "CO_CSF"].mean())
+print(f"Tỷ lệ có CSF ở ADNI-1: {ty_le_a1:.1%} ->",
+      "trong khoảng 30-90%" if 0.30 <= ty_le_a1 <= 0.90
+      else "NGOÀI khoảng 30-90%: báo giảng viên trước khi dùng")

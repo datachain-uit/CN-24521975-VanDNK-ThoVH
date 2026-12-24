@@ -1,4 +1,3 @@
-
 # MCI-to-AD Conversion Prediction on ADNI
 
 ## 1. Project Overview
@@ -17,7 +16,16 @@ The prediction horizon is 36 months from baseline.
 - Main dataset: ADNIMERGE2 (Version: 0.1.4).
 - Data type: Longitudinal tabular data.
 - Observation unit: Individual participant (RID).
-- Main input groups: Demographic, genetic, cognitive, MRI-derived, CSF and PET features.
+- Tables used: `DXSUM`, `ADSL`, `UCSFFSX7`, `UPENNBIOMK_ROCHE_ELECSYS` (CSF).
+
+| Input group | Variables | Use |
+| --- | --- | --- |
+| Demographic | AGE, SEX, EDUC | Main analysis |
+| Genetic | APOE4 (number of ε4 alleles) | Main analysis |
+| Cognitive / functional | MMSCORE, ADASTT13, CDRSB, FAQTOTAL, RAVLTIMM | Main analysis, with and without this group |
+| MRI (FreeSurfer 7) | Hippocampus, entorhinal cortex, lateral ventricles (left and right), ICV (normalisation only) | Main analysis |
+| CSF (Roche Elecsys) | ABETA42, TAU, PTAU | Added in Phase 2; currently availability counts only |
+| Amyloid PET status | AMYSTAT | Secondary analysis only (not available in ADNI-1) |
 
 Raw ADNI data are stored locally and are not included in this repository.
 
@@ -39,13 +47,37 @@ Create a Python environment and install dependencies:
 pip install -r requirements.txt
 ```
 
+Python 3.11 or newer is required.
+
 ## 5. Data Preparation
 
 1. Obtain authorized access to ADNI.
-2. Download ADNIMERGE2 and its data dictionary.
-3. Place the dataset in `ADNI_DATA_DIR` and set the output to `ADNI_OUT_DIR`
-4. Record the dataset version and download date.
-5. Run `cohort_MCI_bl.py` → `modality_availability.py`.
+2. Download ADNIMERGE2 (0.1.4) and its data dictionary.
+3. Export the four tables above to CSV (`DXSUM.csv`, `ADSL.csv`, `UCSFFSX7.csv`, `UPENNBIOMK_ROCHE_ELECSYS.csv`) into one local folder.
+4. Set the input and output folders.
+
+   Windows (then open a new terminal):
+
+   ```bat
+   setx ADNI_DATA_DIR "C:\path\to\selected"
+   setx ADNI_OUT_DIR "C:\path\to\selected\outputs"
+   ```
+
+   Linux / macOS:
+
+   ```bash
+   export ADNI_DATA_DIR="/path/to/selected"
+   export ADNI_OUT_DIR="/path/to/selected/outputs"
+   ```
+
+   Defaults: `data/selected` and `<ADNI_DATA_DIR>/outputs`.
+5. Record the dataset version and download date.
+6. Run from the repository root:
+
+   ```bash
+   python src/cohort_MCI_bl.py
+   python src/modality_availability.py
+   ```
 
 ## 6. Research Scope
 

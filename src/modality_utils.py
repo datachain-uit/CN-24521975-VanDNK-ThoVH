@@ -98,7 +98,7 @@ def mri_flag_limits(feats, ref="ADNI1", z=4.0):
                 float(d[c].mean() + z * d[c].std()))
             for c in ["MRI_ICV", "HR_L", "HR_R"]}
 
-MRI_FLAG_LIMITS = {'MRI_ICV': (904459.638374306, 2253045.585633275), 'HR_L': (0.0008328032403386912, 0.0032812262131080142), 'HR_R': (0.0008530090696589386, 0.003362992082070847)} #Ngay chot: 24/12/2026s
+MRI_FLAG_LIMITS = {'MRI_ICV': (904459.638374306, 2253045.585633275), 'HR_L': (0.0008328032403386912, 0.0032812262131080142), 'HR_R': (0.0008530090696589386, 0.003362992082070847)} #Ngay chot: 24/12/2026
 ASYM_MAX = 0.30
 
 
@@ -243,3 +243,55 @@ def lost_diagnostics(res36, dx, adsl, horizon=36):
     eos_tab = pd.crosstab(lost["ORIGPROT"],
                           [lost["LOAI"], lost["THIEU_EOSDT"]])
     return tab, yr, eos_tab
+
+
+# ---- QĐ30: CSF baseline (UPENNBIOMK_ROCHE_ELECSYS) ----
+CSF_VARS = ["ABETA42", "TAU", "PTAU"]
+
+
+def parse_censored(s):
+    """'>1700' -> 1700 kèm cờ kiểm duyệt; '<8' -> 8 kèm cờ."""
+    t = s.astype("string").str.strip()
+    cens = t.str.match(r"^[<>]").fillna(False).astype(bool)
+    num = pd.to_numeric(t.str.replace(r"^[<>]\s*", "", regex=True),
+                        errors="coerce")
+    return num, cens
+
+
+def fill_from_comment(csf):
+    """Ô số trống mà COMMENT ghi '<x' hoặc '>x' -> điền chuỗi '<x' / '>x'."""
+    c = csf.copy()
+    note = c["COMMENT"].astype("string").fillna("")
+    for v in CSF_VARS:
+        hit = note.str.extract(rf"(?i)(?<![a-z]){v}\s*([<>])\s*(\d+)")
+        val = c[v].astype("string")
+        lim = (hit[0] + hit[1]).astype("string")
+        c[v] = val.mask(val.isna() & lim.notna(), lim)
+    return c
+
+
+def match_baseline_csf(cohort, csf, window=90, abeta_cap=1700):
+    """Mỗi RID tối đa 1 mẫu CSF: gần ngày bl nhất trong ±window ngày.
+    Bằng nhau: lấy mẫu có ngày sớm hơn; đo lặp cùng ngày: lấy RUNDATE mới nhất."""
+    c = fill_from_comment(csf)
+    c["CSF_DATE"] = pd.to_datetime(c["EXAMDATE"], errors="coerce")
+    x = cohort[["RID_KEY", "BASELINE_DATE"]].merge(
+        c.drop(columns=["ORIGPROT"], errors="ignore"), on="RID_KEY")
+    x["CSF_DELTA_DAYS"] = (x["CSF_DATE"] - x["BASELINE_DATE"]).dt.days
+    x = x[x["CSF_DELTA_DAYS"].abs() <= window].copy()
+    x["ABS_DELTA"] = x["CSF_DELTA_DAYS"].abs()
+    by, asc = ["RID_KEY", "ABS_DELTA", "CSF_DATE"], [True, True, True]
+    if "RUNDATE" in x.columns:
+        x["RUN_DT"] = pd.to_datetime(x["RUNDATE"], errors="coerce")
+        by, asc = by + ["RUN_DT"], asc + [False]
+    x = x.sort_values(by, ascending=asc).drop_duplicates("RID_KEY")
+    out = x[["RID_KEY", "CSF_DELTA_DAYS"]].copy()
+    for v in CSF_VARS:
+        out["CSF_" + v], out["CSF_" + v + "_KD"] = parse_censored(x[v])
+    # ABETA42 trên ngưỡng đo (kể cả không có ghi chú): gắn cờ, cắt về ngưỡng.
+    # abeta_cap=None: giữ số ngoại suy (phân tích độ nhạy).
+    if abeta_cap is not None:
+        over = out["CSF_ABETA42"].gt(abeta_cap).fillna(False).astype(bool)
+        out["CSF_ABETA42_KD"] = out["CSF_ABETA42_KD"] | over
+        out["CSF_ABETA42"] = out["CSF_ABETA42"].clip(upper=abeta_cap)
+    return out

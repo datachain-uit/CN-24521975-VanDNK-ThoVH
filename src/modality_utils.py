@@ -295,3 +295,41 @@ def match_baseline_csf(cohort, csf, window=90, abeta_cap=1700):
         out["CSF_ABETA42_KD"] = out["CSF_ABETA42_KD"] | over
         out["CSF_ABETA42"] = out["CSF_ABETA42"].clip(upper=abeta_cap)
     return out
+
+
+# ---- O20: chênh lệch 3T so với 1,5T trên cùng người (ADNI-1, không dùng nhãn) ----
+def paired_field_strength(cohort, mri, window=90):
+    cols = {k: ROI[k] for k in ("ST10CV", "ST29SV", "ST88SV")}
+    m = mri.dropna(subset=["IMAGEUID"]).copy()
+    m = m[~m["OVERALLQC"].astype("string").str.upper().eq("FAIL").fillna(False)]
+    m["MRI_DATE"] = pd.to_datetime(m["EXAMDATE"], errors="coerce")
+    for c in cols:
+        m[c] = pd.to_numeric(m[c], errors="coerce")
+
+    a1 = cohort.loc[cohort["ORIGPROT"].eq("ADNI1"), ["RID_KEY", "BASELINE_DATE"]]
+    x = a1.merge(m.drop(columns="ORIGPROT", errors="ignore"), on="RID_KEY")
+    x["ABS_DELTA"] = (x["MRI_DATE"] - x["BASELINE_DATE"]).dt.days.abs()
+    x["T"] = tesla(x["FIELD_STRENGTH"])
+    x = x[x["ABS_DELTA"].le(window) & x["T"].isin([1.5, 3.0])]
+    x = x.dropna(subset=list(cols))
+    # mỗi người, mỗi cường độ từ: 1 ảnh gần ngày bl nhất
+    x = x.sort_values(["RID_KEY", "T", "ABS_DELTA", "IMAGEUID"])
+    x = x.drop_duplicates(["RID_KEY", "T"]).rename(columns=cols)
+    x["HR_L"] = x["HIPPO_L"] / x["ICV"]
+    x["HR_R"] = x["HIPPO_R"] / x["ICV"]
+
+    both = x.groupby("RID_KEY")["T"].nunique()
+    x = x[x["RID_KEY"].isin(both[both.eq(2)].index)]
+    if x.empty:
+        raise ValueError("Không có người ADNI-1 nào có cả ảnh 1,5T và 3T.")
+
+    w = x.pivot(index="RID_KEY", columns="T",
+                values=["ICV", "HR_L", "HR_R"]).astype(float)
+    rows = []
+    for c in ["ICV", "HR_L", "HR_R"]:
+        rel = (w[(c, 3.0)] / w[(c, 1.5)] - 1) * 100  # % so với 1,5T
+        rows.append({"bien": c, "n_cap": len(rel),
+                     "trung_vi_pct": rel.median(),
+                     "Q1_pct": rel.quantile(.25),
+                     "Q3_pct": rel.quantile(.75)})
+    return pd.DataFrame(rows).round(2)

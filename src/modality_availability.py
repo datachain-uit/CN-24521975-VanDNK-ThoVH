@@ -441,3 +441,14 @@ icv = d.groupby("ORIGPROT").agg(
     bi_co_chi_do_ICV=("CHI_DO_ICV", "sum")).round(0)
 icv.to_csv(OUTPUT_DIR / "mri_icv_diagnostic_analysis_h36.csv", encoding="utf-8-sig")
 print(icv)
+
+# ============================================================
+# 11. O20: SO SÁNH 1,5T/3T TRÊN CÙNG NGƯỜI (ADNI-1)
+# ============================================================
+print("\n" + "=" * 60)
+print("11. 1,5T vs 3T (ADNI-1, chênh % so với 1,5T)")
+print("=" * 60)
+fs_pair = paired_field_strength(cohort, mri, window=MRI_WINDOW)
+print(fs_pair.to_string(index=False))
+fs_pair.to_csv(OUTPUT_DIR / "field_strength_paired_adni1.csv",
+               index=False, encoding="utf-8-sig")

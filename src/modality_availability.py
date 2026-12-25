@@ -428,3 +428,16 @@ ty_le_a1 = float(lab_csf.loc[lab_csf["ORIGPROT"].eq("ADNI1"), "CO_CSF"].mean())
 print(f"Tỷ lệ có CSF ở ADNI-1: {ty_le_a1:.1%} ->",
       "trong khoảng 30-90%" if 0.30 <= ty_le_a1 <= 0.90
       else "NGOÀI khoảng 30-90%: báo giảng viên trước khi dùng")
+
+# ---- Y17: phân bố ICV (cohort phân tích, trước khi loại ảnh bị cờ) ----
+d = feats[feats["RID_KEY"].isin(lab["RID_KEY"]) & feats["MRI_ICV"].notna()].copy()
+lo, hi = limits["MRI_ICV"]
+icv_out = d["MRI_ICV"].lt(lo) | d["MRI_ICV"].gt(hi)
+other = flag_mri_fixed(d, {k: v for k, v in limits.items() if k != "MRI_ICV"})["MRI_NGHI_LOI"]
+d["CHI_DO_ICV"] = icv_out & ~other
+icv = d.groupby("ORIGPROT").agg(
+    n=("MRI_ICV", "size"), trung_vi=("MRI_ICV", "median"),
+    p95=("MRI_ICV", lambda s: s.quantile(.95)), lon_nhat=("MRI_ICV", "max"),
+    bi_co_chi_do_ICV=("CHI_DO_ICV", "sum")).round(0)
+icv.to_csv(OUTPUT_DIR / "mri_icv_diagnostic_analysis_h36.csv", encoding="utf-8-sig")
+print(icv)

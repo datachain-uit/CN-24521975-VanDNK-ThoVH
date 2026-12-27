@@ -452,3 +452,22 @@ fs_pair = paired_field_strength(cohort, mri, window=MRI_WINDOW)
 print(fs_pair.to_string(index=False))
 fs_pair.to_csv(OUTPUT_DIR / "field_strength_paired_adni1.csv",
                index=False, encoding="utf-8-sig")
+
+# ============================================================
+# 12. O17/QĐ30: GHÉP CSF VÀO ĐẶC TRƯNG (chỉ lưu trên máy)
+# ============================================================
+# lab đã lấy MRI từ feats_main (ảnh bị cờ coi là thiếu)
+model = lab.merge(csf_bl, on="RID_KEY", how="left", validate="one_to_one")
+
+for c in csf_cols:  # người không có mẫu -> cờ kiểm duyệt = 0
+    model[c + "_KD"] = model[c + "_KD"].eq(True).astype(int)
+
+mri_model_cols = ["MRI_" + v for v in ROI.values()]  # 7 ROI
+model["CSF_THIEU"] = model[csf_cols].isna().any(axis=1).astype(int)
+model["MRI_THIEU"] = model[mri_model_cols].isna().any(axis=1).astype(int)
+
+assert len(model) == len(lab)
+print(model.groupby("SPLIT")[["CSF_THIEU", "MRI_THIEU"]].agg(["sum", "mean"]).round(3))
+
+model.to_csv(OUTPUT_DIR / "model_table_h36.csv", index=False,
+             encoding="utf-8-sig")

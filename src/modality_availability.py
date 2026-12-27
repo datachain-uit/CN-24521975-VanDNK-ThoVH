@@ -414,7 +414,7 @@ def md_table(df):
 
 (OUTPUT_DIR / "datacard_v11_csf.md").write_text("\n\n".join([
     "## CSF baseline (QĐ30): cohort phân tích H = 36, cửa sổ ±90 ngày",
-    "Có CSF = đủ cả ABETA42, TAU, PTAU. Chưa đưa vào mô hình.",
+    "Có CSF = đủ cả ABETA42, TAU, PTAU. Đã ghép vào bảng đặc trưng, chưa huấn luyện mô hình.",
     "### Theo giai đoạn", md_table(csf_phase),
     "### Theo giai đoạn và nhãn", md_table(csf_outcome),
     "### Số giá trị kiểm duyệt", md_table(csf_kd),

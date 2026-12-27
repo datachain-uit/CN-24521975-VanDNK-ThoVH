@@ -24,7 +24,7 @@ The prediction horizon is 36 months from baseline.
 | Genetic | APOE4 (number of ε4 alleles) | Main analysis |
 | Cognitive / functional | MMSCORE, ADASTT13, CDRSB, FAQTOTAL, RAVLTIMM | Main analysis, with and without this group |
 | MRI (FreeSurfer 7) | Hippocampus, entorhinal cortex, lateral ventricles (left and right), ICV (normalisation only) | Main analysis |
-| CSF (Roche Elecsys) | ABETA42, TAU, PTAU | Added in Phase 2; currently availability counts only |
+| CSF (Roche Elecsys) | ABETA42, TAU, PTAU, with censoring and missingness flags | Merged into the H = 36 feature table; no model trained yet |
 | Amyloid PET status | AMYSTAT | Secondary analysis only (not available in ADNI-1) |
 
 Raw ADNI data are stored locally and are not included in this repository.
@@ -78,6 +78,10 @@ Python 3.11 or newer is required.
    python src/cohort_MCI_bl.py
    python src/modality_availability.py
    ```
+
+   `modality_availability.py` also writes `model_table_h36.csv` (participant-level
+   features and labels) to `<ADNI_OUT_DIR>/modality_availability_output/`.
+   Keep this file local; do not commit or share it.
 
 ## 6. Research Scope
 
